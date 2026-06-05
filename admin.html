@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Spiff Manager — Admin</title>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'DM Sans', sans-serif; background: #f7f6f3; color: #1a1a1a; min-height: 100vh; }
+  input, select { width: 100%; padding: 7px 10px; font-size: 13px; font-family: 'DM Sans', sans-serif; border: 0.5px solid #c8c6bc; border-radius: 8px; background: #fff; color: #1a1a1a; outline: none; transition: border-color 0.15s; }
+  input:focus, select:focus { border-color: #888; }
+  button { font-family: 'DM Sans', sans-serif; font-size: 13px; font-weight: 500; padding: 7px 16px; border-radius: 8px; border: 0.5px solid #c8c6bc; background: #fff; color: #1a1a1a; cursor: pointer; transition: background 0.15s; }
+  button:hover { background: #f1efe8; }
+  select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; padding-right: 28px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useCallback } = React;
+
+const UPSTASH_URL   = "https://smiling-gazelle-79388.upstash.io";
+const UPSTASH_TOKEN = "gQAAAAAAAATYcAAIgcDJlYmM4ZmEyMDUyNmQ0ZTAxOGZjMTZmMWNlNWI3N2VkMA";
+const DATA_KEY = "spiff-data";
+const PW_KEY   = "spiff-passwords";
+const DEFAULT_ADMIN_PW  = "spiff2025admin";
+const DEFAULT_VENDOR_PW = "spiff2025vendor";
+
+async function kvGet(key) {
+  try {
+    const r = await fetch(`${UPSTASH_URL}/get/${key}`, { headers:{ Authorization:`Bearer ${UPSTASH_TOKEN}` } });
+    const j = await r.json();
+    return j.result ? JSON.parse(j.result) : null;
+  } catch { return null; }
+}
+async function kvSet(key, value) {
+  try {
+    await fetch(`${UPSTASH_URL}/set/${key}`, { method:"POST", headers:{ Authorization:`Bearer ${UPSTASH_TOKEN}`, "Content-Type":"application/json" }, body: JSON.stringify(JSON.stringify(value)) });
+  } catch {}
+}
+
+const INDUSTRIES = ["TMT","HRE","SMB","FINS","ME","ATTH","RCG"];
+const STATUSES   = ["Pending","Submitted","Sent to vendor","Flagged","Ordered","Delivered"];
+const STATUS_COLORS = {
+  "Pending":        { bg:"#F1EFE8", color:"#444441", border:"#B4B2A9" },
+  "Submitted":      { bg:"#EEEDFE", color:"#3C3489", border:"#AFA9EC" },
+  "Sent to vendor": { bg:"#E6F1FB", color:"#0C447C", border:"#85B7EB" },
+  "Flagged":        { bg:"#FCEBEB", color:"#791F1F", border:"#F09595" },
+  "Ordered":        { bg:"#FAEEDA", color:"#633806", border:"#FAC775" },
+  "Delivered":      { bg:"#EAF3DE", color:"#27500A", border:"#97C459" },
+};
+
+function Badge({ status }) {
+  const c = STATUS_COLORS[status] || STATUS_COLORS["Pending"];
+  return <span style={{ display:"inline-block", fontSize:11, padding:"2px 9px", borderRadius:20, fontWeight:600, background:c.bg, color:c.color, border:`1px solid ${c.border}` }}>{status}</span>;
+}
+const AVATAR_COLORS = ["#EEEDFE:#3C3489","#E1F5EE:#085041","#E6F1FB:#0C447C","#FAEEDA:#633806","#FBEAF0:#72243E","#EAF3DE:#27500A"];
+function Avatar({ name, size=38 }) {
+  const idx = name.charCodeAt(0) % AVATAR_COLORS.length;
+  const [bg, color] = AVATAR_COLORS[idx].split(":");
+  const initials = name.split(" ").map(w=>w[0]).join("").toUpperCase().slice(0,2);
+  return <div style={{ width:size, height:size, borderRadius:"50%", background:bg, color, display:"flex", alignItems:"center", justifyContent:"center", fontWeight:600, fontSize:size*0.35, flexShrink:0 }}>{initials}</div>;
+}
+function generateToken() { return Math.random().toString(36).slice(2,10); }
+function Card({ children, style={} }) {
+  return <div style={{ background:"#fff", border:"0.5px solid #d5d3c9", borderRadius:12, padding:"1rem 1.25rem", marginBottom:12, ...style }}>{children}</div>;
+}
+function SectionTitle({ children }) {
+  return <div style={{ fontSize:14, fontWeight:600, marginBottom:12 }}>{children}</div>;
+}
+function Spinner() {
+  return <div style={{ display:"flex", alignItems:"center", justifyContent:"center", minHeight:"100vh", fontSize:13, color:"#888" }}>Loading…</div>;
+}
+
+function LoginScreen({ onLogin }) {
+  const [pw, setPw] = useState(""); const [err, setErr] = useState(false); const [pws, setPws] = useState(null);
+  useEffect(() => { kvGet(PW_KEY).then(v => setPws(v||{})); }, []);
+  const attempt = () => {
+    if (pw === ((pws&&pws.admin)||DEFAULT_ADMIN_PW)) { sessionStorage.setItem("admin_auth","1"); onLogin(); }
+    else { setErr(true); setTimeout(()=>setErr(false),2000); }
+  };
+  return (
+    <div style={{ display:"flex", alignItems:"center", justifyContent:"center", minHeight:"100vh", background:"#f7f6f3" }}>
+      <Card style={{ width:360, margin:0 }}>
+        <div style={{ textAlign:"center", marginBottom:20 }}>
+          <div style={{ fontSize:28, marginBottom:8 }}>⚙️</div>
+          <div style={{ fontSize:16, fontWeight:600 }}>Admin access</div>
+          <div style={{ fontSize:13, color:"#666660", marginTop:4 }}>Spiff Manager — internal use only</div>
+        </div>
+        <input type="password" value={pw} onChange={e=>setPw(e.target.value)} placeholder="Enter admin password" onKeyDown={e=>e.key==="Enter"&&attempt()} style={{ marginBottom:10, borderColor:err?"#F09595":"#c8c6bc" }} />
+        {err && <div style={{ fontSize:12, color:"#791F1F", marginBottom:8, textAlign:"center" }}>Incorrect password</div>}
+        <button onClick={attempt} style={{ width:"100%", fontSize:14, padding:"9px" }}>Sign in</button>
+      </Card>
+    </div>
+  );
+}
+
+function App() {
+  const [data, setData] = useState(null);
+  const [authed, setAuthed] = useState(false);
+  const [tab, setTab] = useState("winners");
+  const [toast, setToast] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (sessionStorage.getItem("admin_auth")==="1") setAuthed(true);
+    kvGet(DATA_KEY).then(v => { setData(v||{winners:[]}); setLoading(false); });
+  }, []);
+
+  const save = useCallback(async (nd) => { setData(nd); await kvSet(DATA_KEY, nd); }, []);
+  const showToast = (msg, type="success") => { setToast({msg,type}); setTimeout(()=>setToast(null),3500); };
+
+  if (loading) return <Spinner />;
+  if (!authed) return <LoginScreen onLogin={()=>setAuthed(true)} />;
+
+  return (
+    <div style={{ fontFamily:"'DM Sans',sans-serif", maxWidth:860, margin:"0 auto", padding:"1.5rem 1rem" }}>
+      {toast && <div style={{ position:"fixed", top:16, right:16, zIndex:1000, background:toast.type==="success"?"#EAF3DE":"#FCEBEB", color:toast.type==="success"?"#27500A":"#791F1F", border:`1px solid ${toast.type==="success"?"#97C459":"#F09595"}`, borderRadius:10, padding:"10px 16px", fontSize:13, fontWeight:500, boxShadow:"0 2px 12px rgba(0,0,0,0.1)" }}>{toast.msg}</div>}
+      <div style={{ marginBottom:"1.5rem" }}>
+        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:12 }}>
+          <div>
+            <div style={{ fontSize:20, fontWeight:600 }}>Spiff Manager <span style={{ fontSize:12, background:"#f1efe8", color:"#444441", padding:"2px 8px", borderRadius:20, fontWeight:500, marginLeft:6 }}>Admin</span></div>
+            <div style={{ fontSize:12, color:"#888780" }}>Sales Programs · Q2 2025</div>
+          </div>
+          <button onClick={()=>{sessionStorage.removeItem("admin_auth");setAuthed(false);}} style={{ fontSize:12, color:"#888", padding:"4px 10px" }}>Sign out</button>
+        </div>
+        <div style={{ display:"flex", gap:6, borderBottom:"1px solid #e0ddd5" }}>
+          {[["winners","All winners"],["add","+ Add winner"],["detail","Winner detail"],["settings","⚙ Settings"]].map(([t,label]) => (
+            <button key={t} onClick={()=>setTab(t)} style={{ padding:"8px 16px", fontSize:13, fontWeight:500, background:"none", border:"none", borderBottom:tab===t?"2px solid #1a1a1a":"2px solid transparent", color:tab===t?"#1a1a1a":"#666660", cursor:"pointer", marginBottom:-1, borderRadius:0 }}>{label}</button>
+          ))}
+        </div>
+      </div>
+      {tab==="winners"  && <WinnersTab  data={data} save={save} showToast={showToast} setTab={setTab} />}
+      {tab==="add"      && <AddWinnerTab data={data} save={save} showToast={showToast} setTab={setTab} />}
+      {tab==="detail"   && <DetailTab   data={data} save={save} showToast={showToast} />}
+      {tab==="settings" && <SettingsTab showToast={showToast} />}
+    </div>
+  );
+}
+
+function WinnersTab({ data, save, showToast, setTab }) {
+  const [statusFilter, setStatusFilter] = useState("All");
+  const winners = data.winners || [];
+  const filtered = statusFilter==="All" ? winners : winners.filter(w=>w.status===statusFilter);
+  const updateStatus = (id, st) => { save({...data, winners:data.winners.map(w=>w.id===id?{...w,status:st}:w)}); showToast("Status updated"); };
+  const copyWinnerLink = (token) => {
+    const base = window.location.origin + window.location.pathname.replace("admin.html","");
+    navigator.clipboard.writeText(`${base}winner.html?token=${token}`);
+    showToast("Winner link copied!");
+  };
+  const deleteWinner = (id, name) => {
+    if (!window.confirm(`Delete ${name}? This cannot be undone.`)) return;
+    save({...data, winners:data.winners.filter(w=>w.id!==id)});
+    showToast(`${name} deleted`);
+  };
+  const exportCSV = () => {
+    const rows = [["Name","Industry","Spiff","Budget","Status","Token","Items","Total spent"]];
+    winners.forEach(w => {
+      const spent = w.items.reduce((s,i)=>s+i.price,0);
+      rows.push([w.name,w.industry,w.spiff,w.budget,w.status,w.token,w.items.map(i=>`${i.name} (₹${i.price})`).join(" | "),spent]);
+    });
+    const csv = rows.map(r=>r.map(c=>`"${c}"`).join(",")).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
+    a.download="spiff-winners.csv"; a.click(); showToast("CSV exported!");
+  };
+
+  return (
+    <div>
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:10, marginBottom:16 }}>
+        {[["Total winners",winners.length],["Pending",winners.filter(w=>w.status==="Pending").length],["Flagged",winners.filter(w=>w.status==="Flagged").length],["Delivered",winners.filter(w=>w.status==="Delivered").length]].map(([l,v])=>(
+          <div key={l} style={{ background:"#f1efe8", borderRadius:8, padding:"12px 14px" }}>
+            <div style={{ fontSize:12, color:"#666660", marginBottom:4 }}>{l}</div>
+            <div style={{ fontSize:22, fontWeight:600, fontFamily:"'DM Mono',monospace" }}>{v}</div>
+          </div>
+        ))}
+      </div>
+      <Card>
+        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:14 }}>
+          <SectionTitle>All winners</SectionTitle>
+          <div style={{ display:"flex", gap:6 }}>
+            <select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} style={{ height:30, width:"auto", fontSize:12, padding:"0 28px 0 8px" }}>
+              <option>All</option>{STATUSES.map(s=><option key={s}>{s}</option>)}
+            </select>
+            <button onClick={exportCSV} style={{ fontSize:12, padding:"5px 12px" }}>Export CSV</button>
+          </div>
+        </div>
+        {filtered.length===0 && <div style={{ textAlign:"center", color:"#888780", fontSize:13, padding:"20px 0" }}>No winners yet</div>}
+        {filtered.map(w => {
+          const spent = w.items.reduce((s,i)=>s+i.price,0);
+          const over = spent > w.budget;
+          return (
+            <div key={w.id} style={{ padding:"12px 0", borderBottom:"0.5px solid #e0ddd5" }}>
+              <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:8 }}>
+                <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+                  <Avatar name={w.name} size={34} />
+                  <div>
+                    <div style={{ fontSize:13, fontWeight:500 }}>{w.name}</div>
+                    <div style={{ fontSize:11, color:"#888780" }}>{w.industry} · {w.spiff} · Budget ₹{w.budget.toLocaleString()} · Spent ₹{spent.toLocaleString()} {over && <span style={{ color:"#791F1F", fontWeight:600 }}>⚠ OVER</span>}</div>
+                    <div style={{ fontSize:11, color:"#aaa9a1", fontFamily:"'DM Mono',monospace" }}>Token: {w.token}</div>
+                  </div>
+                </div>
+                <div style={{ display:"flex", alignItems:"center", gap:8, flexWrap:"wrap" }}>
+                  <Badge status={w.status} />
+                  <button onClick={()=>copyWinnerLink(w.token)} style={{ fontSize:11, padding:"4px 10px" }}>Copy link</button>
+                  <select value={w.status} onChange={e=>updateStatus(w.id,e.target.value)} style={{ fontSize:11, height:28, width:"auto", padding:"0 28px 0 6px" }}>
+                    {STATUSES.map(s=><option key={s}>{s}</option>)}
+                  </select>
+                  <button onClick={()=>deleteWinner(w.id,w.name)} style={{ fontSize:11, padding:"4px 10px", color:"#E24B4A", borderColor:"#F09595" }}>Delete</button>
+                </div>
+              </div>
+              {w.items.length>0 && (
+                <div style={{ marginTop:8, paddingLeft:44 }}>
+                  {w.items.map(item=>(
+                    <div key={item.id} style={{ display:"flex", alignItems:"center", gap:8, padding:"3px 0", fontSize:12 }}>
+                      <Badge status={item.itemStatus} />
+                      <span style={{ fontWeight:500 }}>{item.name}</span>
+                      <span style={{ color:"#888780" }}>₹{item.price.toLocaleString()}</span>
+                      <a href={item.url} target="_blank" rel="noreferrer" style={{ color:"#185FA5", fontSize:11 }}>link</a>
+                      {item.vendorNote && <span style={{ color:"#791F1F", fontSize:11 }}>— {item.vendorNote}</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {w.items.length===0 && <div style={{ paddingLeft:44, fontSize:12, color:"#aaa", marginTop:4 }}>No items yet</div>}
+            </div>
+          );
+        })}
+      </Card>
+    </div>
+  );
+}
+
+function AddWinnerTab({ data, save, showToast, setTab }) {
+  const [form, setForm] = useState({ name:"", industry:"TMT", spiff:"", budget:"" });
+  const [generated, setGenerated] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  const addWinner = async () => {
+    if (!form.name||!form.spiff||!form.budget){ showToast("Please fill all fields","error"); return; }
+    setSaving(true);
+    const token = generateToken();
+    const newW = { id:"w"+Date.now(), token, name:form.name, industry:form.industry, spiff:form.spiff, budget:parseInt(form.budget), status:"Pending", items:[], submittedAt:null, timeline:[] };
+    await save({ ...data, winners:[...(data.winners||[]), newW] });
+    const base = window.location.origin + window.location.pathname.replace("admin.html","");
+    setGenerated({ token, link:`${base}winner.html?token=${token}`, name:form.name });
+    setForm({ name:"", industry:"TMT", spiff:"", budget:"" });
+    setSaving(false);
+  };
+
+  return (
+    <Card>
+      <SectionTitle>Add new winner</SectionTitle>
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:12, marginBottom:14 }}>
+        {[["name","Full name","Rahul Kumar"],["spiff","Spiff / program name","Q2 Top Performer"],["budget","Prize budget (₹)","8000"]].map(([k,label,ph])=>(
+          <div key={k}>
+            <div style={{ fontSize:11, color:"#888780", marginBottom:4, fontWeight:500 }}>{label}</div>
+            <input value={form[k]} onChange={e=>setForm(f=>({...f,[k]:e.target.value}))} placeholder={ph} />
+          </div>
+        ))}
+        <div>
+          <div style={{ fontSize:11, color:"#888780", marginBottom:4, fontWeight:500 }}>Industry</div>
+          <select value={form.industry} onChange={e=>setForm(f=>({...f,industry:e.target.value}))}>
+            {INDUSTRIES.map(i=><option key={i}>{i}</option>)}
+          </select>
+        </div>
+      </div>
+      <button onClick={addWinner} disabled={saving} style={{ fontSize:13, padding:"9px 20px", background:saving?"#888":"#1a1a1a", color:"#fff", border:"none", cursor:saving?"wait":"pointer" }}>
+        {saving?"Saving…":"Add winner"}
+      </button>
+
+      {generated && (
+        <div style={{ marginTop:20, background:"#EEEDFE", border:"1px solid #AFA9EC", borderRadius:10, padding:"16px 18px" }}>
+          <div style={{ fontSize:13, fontWeight:600, color:"#3C3489", marginBottom:12 }}>✅ {generated.name} added — share their token via Slack</div>
+          <div style={{ marginBottom:12 }}>
+            <div style={{ fontSize:11, color:"#5C55AA", fontWeight:500, marginBottom:6 }}>Token — winner enters this on the portal login screen</div>
+            <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+              <div style={{ flex:1, fontFamily:"'DM Mono',monospace", fontSize:17, fontWeight:700, letterSpacing:"0.15em", background:"#fff", border:"1px solid #AFA9EC", borderRadius:8, padding:"11px 14px", color:"#1a1a1a", userSelect:"all" }}>{generated.token}</div>
+              <button onClick={()=>{navigator.clipboard.writeText(generated.token);showToast("Token copied!");}} style={{ flexShrink:0, fontSize:12, padding:"10px 16px", background:"#3C3489", color:"#fff", border:"none", borderRadius:8 }}>Copy</button>
+            </div>
+          </div>
+          <div style={{ borderTop:"1px solid #C5C0EE", paddingTop:12 }}>
+            <div style={{ fontSize:11, color:"#5C55AA", fontWeight:500, marginBottom:6 }}>Or share direct link (auto-logs them in)</div>
+            <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+              <div style={{ flex:1, fontFamily:"'DM Mono',monospace", fontSize:11, background:"#fff", border:"1px solid #AFA9EC", borderRadius:8, padding:"8px 12px", color:"#555", overflowX:"auto", whiteSpace:"nowrap", userSelect:"all" }}>{generated.link}</div>
+              <button onClick={()=>{navigator.clipboard.writeText(generated.link);showToast("Link copied!");}} style={{ flexShrink:0, fontSize:12, padding:"8px 14px", background:"#fff", color:"#3C3489", border:"1px solid #AFA9EC", borderRadius:8 }}>Copy</button>
+            </div>
+          </div>
+          <button onClick={()=>{setGenerated(null);setTab("winners");}} style={{ marginTop:14, fontSize:12, background:"none", border:"none", color:"#5C55AA", cursor:"pointer", padding:0, textDecoration:"underline" }}>Done — go to winners list</button>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function DetailTab({ data, save, showToast }) {
+  const winners = data.winners || [];
+  const [selectedId, setSelectedId] = useState(winners[0]?.id||"");
+  const winner = winners.find(w=>w.id===selectedId);
+
+  const updateItemStatus = (itemId, st) => {
+    const updated = data.winners.map(w=>w.id===selectedId?{...w,items:w.items.map(i=>i.id===itemId?{...i,itemStatus:st}:i)}:w);
+    save({...data,winners:updated}); showToast("Item status updated");
+  };
+
+  if (!winner) return <Card><div style={{color:"#888",fontSize:13}}>No winners yet.</div></Card>;
+  const spent = winner.items.reduce((s,i)=>s+i.price,0);
+  const remaining = winner.budget - spent;
+  const pct = Math.min(100,Math.round((spent/winner.budget)*100));
+
+  return (
+    <div>
+      <div style={{ marginBottom:12 }}>
+        <div style={{ fontSize:11, color:"#888780", marginBottom:4 }}>Select winner</div>
+        <select value={selectedId} onChange={e=>setSelectedId(e.target.value)} style={{ width:"auto", minWidth:200 }}>
+          {winners.map(w=><option key={w.id} value={w.id}>{w.name} — {w.status}</option>)}
+        </select>
+      </div>
+      <Card>
+        <div style={{ display:"flex", alignItems:"center", gap:12, marginBottom:16 }}>
+          <Avatar name={winner.name} size={44} />
+          <div>
+            <div style={{ fontSize:16, fontWeight:600 }}>{winner.name}</div>
+            <div style={{ fontSize:12, color:"#666660" }}>{winner.industry} · {winner.spiff}</div>
+          </div>
+          <div style={{ marginLeft:"auto" }}><Badge status={winner.status} /></div>
+        </div>
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:8, marginBottom:12 }}>
+          {[["Budget",`₹${winner.budget.toLocaleString()}`],["Spent",`₹${spent.toLocaleString()}`],["Remaining",`₹${remaining.toLocaleString()}`]].map(([l,v],i)=>(
+            <div key={i} style={{ background:"#f7f6f3", borderRadius:8, padding:"10px 12px" }}>
+              <div style={{ fontSize:11, color:"#666660", marginBottom:3 }}>{l}</div>
+              <div style={{ fontSize:16, fontWeight:600, color:i===2&&remaining<0?"#E24B4A":"#1a1a1a", fontFamily:"'DM Mono',monospace" }}>{v}</div>
+            </div>
+          ))}
+        </div>
+        <div style={{ background:"#e8e6df", borderRadius:4, height:6, overflow:"hidden", marginBottom:8 }}>
+          <div style={{ height:6, borderRadius:4, background:pct>=100?"#E24B4A":"#1D9E75", width:`${pct}%` }} />
+        </div>
+        <SectionTitle>Wishlist items</SectionTitle>
+        {winner.items.length===0 && <div style={{ fontSize:13, color:"#888780" }}>No items submitted yet.</div>}
+        {winner.items.map(item=>(
+          <div key={item.id} style={{ display:"flex", alignItems:"center", justifyContent:"space-between", padding:"10px 0", borderBottom:"0.5px solid #e0ddd5", gap:8, flexWrap:"wrap" }}>
+            <div>
+              <div style={{ fontSize:13, fontWeight:500 }}>{item.name}</div>
+              <a href={item.url} style={{ fontSize:11, color:"#185FA5" }} target="_blank" rel="noreferrer">{item.url.length>60?item.url.slice(0,60)+"...":item.url}</a>
+              <div style={{ fontSize:12, color:"#666660" }}>₹{item.price.toLocaleString()}</div>
+              {item.vendorNote && <div style={{ fontSize:11, color:"#A32D2D" }}>{item.vendorNote}</div>}
+            </div>
+            <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+              <Badge status={item.itemStatus} />
+              <select value={item.itemStatus} onChange={e=>updateItemStatus(item.id,e.target.value)} style={{ fontSize:11, height:28, width:"auto", padding:"0 28px 0 6px" }}>
+                {STATUSES.map(s=><option key={s}>{s}</option>)}
+              </select>
+            </div>
+          </div>
+        ))}
+      </Card>
+    </div>
+  );
+}
+
+function SettingsTab({ showToast }) {
+  const [pws, setPws] = useState(null);
+  const [adminCur,setAdminCur]=useState(""); const [adminNew,setAdminNew]=useState(""); const [adminNew2,setAdminNew2]=useState("");
+  const [vendorNew,setVendorNew]=useState(""); const [vendorNew2,setVendorNew2]=useState("");
+  useEffect(()=>{ kvGet(PW_KEY).then(v=>setPws(v||{})); },[]);
+
+  const changeAdmin = async () => {
+    if (adminCur!==((pws&&pws.admin)||DEFAULT_ADMIN_PW)){showToast("Current password wrong","error");return;}
+    if (!adminNew||adminNew.length<6){showToast("Min 6 characters","error");return;}
+    if (adminNew!==adminNew2){showToast("Passwords don't match","error");return;}
+    const u={...(pws||{}),admin:adminNew}; await kvSet(PW_KEY,u); setPws(u);
+    setAdminCur("");setAdminNew("");setAdminNew2(""); showToast("Admin password updated ✓");
+  };
+  const changeVendor = async () => {
+    if (!vendorNew||vendorNew.length<6){showToast("Min 6 characters","error");return;}
+    if (vendorNew!==vendorNew2){showToast("Passwords don't match","error");return;}
+    const u={...(pws||{}),vendor:vendorNew}; await kvSet(PW_KEY,u); setPws(u);
+    setVendorNew("");setVendorNew2(""); showToast("Vendor password updated ✓");
+  };
+  const PwField = ({label,value,onChange,placeholder}) => (
+    <div><div style={{fontSize:11,color:"#888780",marginBottom:4,fontWeight:500}}>{label}</div>
+    <input type="password" value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder}/></div>
+  );
+  return (
+    <div style={{ maxWidth:480 }}>
+      <Card>
+        <SectionTitle>Change admin password</SectionTitle>
+        <div style={{display:"grid",gap:10,marginBottom:14}}>
+          <PwField label="Current password" value={adminCur} onChange={setAdminCur} placeholder="Enter current password"/>
+          <PwField label="New password" value={adminNew} onChange={setAdminNew} placeholder="Min 6 characters"/>
+          <PwField label="Confirm new password" value={adminNew2} onChange={setAdminNew2} placeholder="Repeat new password"/>
+        </div>
+        <button onClick={changeAdmin} style={{fontSize:13,padding:"9px 20px",background:"#1a1a1a",color:"#fff",border:"none"}}>Update admin password</button>
+      </Card>
+      <Card>
+        <SectionTitle>Change vendor password</SectionTitle>
+        <div style={{fontSize:12,color:"#888780",marginBottom:12}}>Only admins can change this.</div>
+        <div style={{display:"grid",gap:10,marginBottom:14}}>
+          <PwField label="New vendor password" value={vendorNew} onChange={setVendorNew} placeholder="Min 6 characters"/>
+          <PwField label="Confirm new password" value={vendorNew2} onChange={setVendorNew2} placeholder="Repeat new password"/>
+        </div>
+        <button onClick={changeVendor} style={{fontSize:13,padding:"9px 20px",background:"#1a1a1a",color:"#fff",border:"none"}}>Update vendor password</button>
+      </Card>
+      <div style={{fontSize:12,color:"#aaa",padding:"0 4px"}}>Passwords stored in Upstash — work across all devices.</div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+</script>
+</body>
+</html>
